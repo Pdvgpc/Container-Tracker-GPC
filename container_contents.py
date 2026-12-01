@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 
 
 CONTENT_FIELDS = (
-    "client_number", "article", "size", "quantity", "unit", "cases", "plants_per_pot",
+    "client_number", "article", "size", "pot_size", "quantity", "unit", "cases", "plants_per_pot",
 )
 CONTENT_UNITS = ("Pieces", "Pots")
 PORT_OPTIONS = {"origin_port": ("Xiamen",), "destination_port": ("Rotterdam",)}
@@ -61,6 +61,7 @@ def validate_content_rows(rows):
             "client_number": client,
             "article": article,
             "size": _text(row.get("size")),
+            "pot_size": _text(row.get("pot_size")),
             "quantity": _integer(row.get("quantity"), "quantity", position),
             "unit": unit,
             "cases": _integer(row.get("cases"), "wooden cases", position),
@@ -89,6 +90,8 @@ def contents_summary(items):
         parts = [f"Client {item['client_number']}", item["article"]]
         if item["size"]:
             parts.append(item["size"])
+        if item.get("pot_size"):
+            parts.append("Pot: " + item["pot_size"])
         if item["quantity"] is not None:
             parts.append(f"{item['quantity']:,} {item['unit'].lower()}")
         else:
