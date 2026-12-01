@@ -10,6 +10,7 @@ import uuid
 import base64
 import hmac
 import json
+import re
 import logging
 import time
 from html import escape
@@ -19,8 +20,47 @@ from github import Github, GithubException, InputGitTreeElement
 from requests.exceptions import ConnectionError, Timeout
 from container_contents import (
     CONTENT_FIELDS, CONTENT_UNITS, PORT_OPTIONS, canonical_port,
-    validate_content_rows, decode_contents, encode_contents, content_display, effective_contents, contents_summary,
+    validate_content_rows, decode_contents, encode_contents, content_display, contents_summary,
 )
+
+def legacy_content_rows(notes):
+    """Read recognizable old order lines without changing the original notes."""
+    rows = []
+    client = ""
+    for line in (notes or "").splitlines():
+        line = line.strip()
+        match = re.match(r"^CLIENT\s*(?:NO\.?\s*)?:?\s*(\d+)\s*:?\s*", line, re.I)
+        if match:
+            client = match.group(1)
+            line = line[match.end():].strip()
+        if not client or not line:
+            continue
+        article = re.match(r"^(Sansevieria\s+(?:Laurentii|Superba|Zeylanica)|Ficus\s+microcarpa)\b", line, re.I)
+        if not article:
+            continue
+        name = article.group(1).title()
+        tail = line[article.end():]
+        size = re.search(r"\bH?\s*(\d+\s*-\s*\d+)\s*CM\b", tail, re.I)
+        qty = re.search(r"(\d+)\s*(PCS|POTS?)\b", tail, re.I)
+        cases = re.search(r"(\d+)\s*WOODEN\s*(?:CASES?|CSE)\b", tail, re.I)
+        pp = re.search(r"(\d+)\s*PP\b", tail, re.I)
+        if not qty:
+            continue
+        rows.append(dict(client_number=client, article=name,
+                         size=size.group(1).replace(" ", "") + " cm" if size else "",
+                         quantity=int(qty.group(1)), unit="Pots" if qty.group(2).upper().startswith("POT") else "Pieces",
+                         cases=int(cases.group(1)) if cases else None,
+                         plants_per_pot=int(pp.group(1)) if pp else None))
+    return validate_content_rows(rows)
+
+
+def effective_contents(row):
+    """Explicit saved contents take precedence; old notes remain the source otherwise."""
+    raw = row.get("contents_json", "")
+    if raw and str(raw).strip():
+        return decode_contents(raw)
+    return legacy_content_rows(row.get("notes", ""))
+
 
 st.set_page_config(page_title="Container Tracker GPC", page_icon="🚢", layout="wide")
 
