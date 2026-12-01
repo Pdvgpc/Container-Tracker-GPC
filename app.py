@@ -518,6 +518,8 @@ user_supplier = st.session_state.supplier_name
 try:
     containers = read_csv(CONTAINERS_PATH, CONTAINER_COLUMNS)
     suppliers = read_csv("data/suppliers.csv", SUPPLIER_COLUMNS)
+    article_catalog = read_csv("data/articles.csv", ["article", "size"])
+    customer_catalog = read_csv("data/customers.csv", ["client_number", "name"])
     requests = read_csv("data/requests.csv", REQUEST_COLUMNS) if not is_handler else None
 except Exception:
     logger.exception("Could not load tracker data")
@@ -549,7 +551,7 @@ def logout():
 
 pages = ["Dashboard"] if is_handler else ["Dashboard", "Containers", "Requests"]
 if is_admin:
-    pages.extend(["Suppliers", "Users"])
+    pages.extend(["Articles", "Customers", "Suppliers", "Users"])
 current_page = st.session_state.get("page")
 if current_page not in pages and not (is_admin and current_page == "Logs"):
     st.session_state.page = "Dashboard"
@@ -614,7 +616,7 @@ def container_display_frame(view):
     display = view.copy()
     details = [content_display(row) for row in view.to_dict("records")]
     display["clients"] = [clients for clients, _ in details]
-    display["contents"] = [contents for _, contents in details]
+    display["contents"] = [contents or row.get("notes", "") for (_, contents), row in zip(details, view.to_dict("records"))]
     for field in PORT_OPTIONS:
         display[field] = display[field].map(lambda value: canonical_port(value, field))
     return display
@@ -633,12 +635,15 @@ def render_contents_editor(saved_value, key):
         frame[field] = frame[field].astype("Int64")
     for field in ("client_number", "article", "size", "unit"):
         frame[field] = frame[field].astype("string")
+    customer_options = sorted(set(customer_catalog["client_number"]) | set(frame["client_number"].dropna()) - {""})
+    article_options = sorted(set(article_catalog["article"]) | set(frame["article"].dropna()) - {""})
+    size_options = sorted(set(article_catalog["size"]) | set(frame["size"].dropna()) - {""})
     return st.data_editor(
         frame, key=key, num_rows="dynamic", hide_index=True, width="stretch",
         column_config={
-            "client_number": st.column_config.TextColumn("Client No.", width=110, help="Enter the GPC client number."),
-            "article": st.column_config.TextColumn("Plant name", width=260),
-            "size": st.column_config.TextColumn("Size / height", width=135),
+            "client_number": st.column_config.SelectboxColumn("Client No.", options=customer_options, width=110),
+            "article": st.column_config.SelectboxColumn("Plant name", options=article_options, width=260),
+            "size": st.column_config.SelectboxColumn("Size / height", options=size_options, width=135),
             "quantity": st.column_config.NumberColumn("Quantity", min_value=1, step=1, format="%d", width=110),
             "unit": st.column_config.SelectboxColumn("Unit", options=list(CONTENT_UNITS), default="Pieces", width=100),
             "cases": st.column_config.NumberColumn("Wooden cases", min_value=1, step=1, format="%d", width=120),
@@ -1030,6 +1035,42 @@ def render_container_overview(view, key):
     st.session_state[f"{key}_checked_ids"] = tuple(row["container_id"] for row in selected)
     with actions:
         render_container_actions(selected, key)
+    if key == "containers" and not filtered.empty:
+        st.markdown("#### Full container contents")
+        for row in filtered.to_dict("records"):
+            with st.container(border=True):
+                left, middle, right = st.columns([1.3, 3.5, 1])
+                with left:
+                    st.text(row["invoice_number"] or row["container_number"])
+                    st.caption(row["container_number"])
+                    st.caption("Arrival: " + row["arrival_week"])
+                with right:
+                    st.text(row["status"])
+                with middle:
+                    try:
+                        items = decode_contents(row.get("contents_json", ""))
+                    except ValueError:
+                        items = []
+                        st.warning("Structured contents need review.")
+                    for client in sorted({item["client_number"] for item in items}):
+                        st.markdown("**Customer " + escape(client) + "**")
+                        group = [item for item in items if item["client_number"] == client]
+                        for item in group:
+                            st.text(f"{item['article']} | {item['size']} | {item['quantity'] if item['quantity'] is not None else '?'} {item['unit']} | {item['cases'] if item['cases'] is not None else '?'} cases")
+                        for unit in CONTENT_UNITS:
+                            quantities = [item["quantity"] for item in group if item["unit"] == unit]
+                            if quantities:
+                                st.caption(f"Subtotal: {sum(q for q in quantities if q is not None):,} {unit}" + (" (partial)" if None in quantities else ""))
+                    if items:
+                        for unit in CONTENT_UNITS:
+                            quantities = [item["quantity"] for item in items if item["unit"] == unit]
+                            if quantities:
+                                st.caption(f"Container total: {sum(q for q in quantities if q is not None):,} {unit}" + (" (partial)" if None in quantities else ""))
+                    if row.get("notes"):
+                        st.caption("Original notes / remarks (retained)")
+                        st.text(row["notes"])
+                    elif not items:
+                        st.caption("No contents entered.")
     return filtered
 
 
@@ -1387,6 +1428,31 @@ elif st.session_state.page == "Requests" and not is_handler:
                     st.rerun()
 
 
+
+
+elif st.session_state.page in ("Articles", "Customers") and is_admin:
+    article_page = st.session_state.page == "Articles"
+    st.subheader(st.session_state.page)
+    path = "data/articles.csv" if article_page else "data/customers.csv"
+    catalog = article_catalog if article_page else customer_catalog
+    fields = ["article", "size"] if article_page else ["client_number", "name"]
+    st.caption("Manage the selectable values for container contents. Existing containers are not modified.")
+    with st.form("master_catalog_form"):
+        edited = st.data_editor(catalog[fields], num_rows="dynamic", hide_index=True, width="stretch", key="master_catalog_" + path)
+        if st.form_submit_button("Save master data"):
+            clean = edited.fillna("").astype(str).apply(lambda col: col.str.strip())
+            clean = clean[clean[fields[0]] != ""].drop_duplicates()
+            if not article_page and (not clean["client_number"].str.fullmatch(r"[0-9]+").all() or clean["client_number"].duplicated().any()):
+                st.error("Customer numbers must be unique and digits only.")
+            else:
+                try:
+                    write_csv(path, clean, "Update master data")
+                except Exception:
+                    logger.exception("Could not save master data")
+                    st.error("Could not save master data. Reload and retry.")
+                else:
+                    st.success("Master data saved.")
+                    st.rerun()
 
 
 elif st.session_state.page == "Suppliers" and is_admin:
