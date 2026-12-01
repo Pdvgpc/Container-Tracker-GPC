@@ -1069,6 +1069,91 @@ def save_overview_changes(key, editor_key, rows, initial_checked):
 
 def render_container_overview(view, key):
     filtered = filter_containers(view, key)
+    if key == "dashboard":
+        return render_dashboard_overview_filtered(filtered, key)
+    action = st.session_state.get(f"{key}_action")
+    if action:
+        render_container_actions(action[1], key)
+        return filtered
+    notice = st.session_state.pop(f"{key}_notice", None)
+    if notice:
+        st.success(notice)
+    if filtered.empty:
+        st.info("No containers match your search and filters.")
+        return filtered
+    header = st.columns([1.45, 1, 4.0, 1.15])
+    for col, label in zip(header, ["Container / Invoice", "Arrival", "Customer / Contents", "Status"]):
+        col.markdown("**" + label + "**")
+    for row in filtered.to_dict("records"):
+        with st.container(border=True):
+            left, arrival, middle, right = st.columns([1.45, 1, 4.0, 1.15])
+            with left:
+                st.markdown("**" + escape(row["invoice_number"] or row["container_number"]) + "**")
+                st.caption(row["supplier"])
+                st.caption(row["container_number"])
+                st.caption(canonical_port(row["origin_port"], "origin_port") + " → " + canonical_port(row["destination_port"], "destination_port"))
+                if row.get("departure_week"):
+                    st.caption("Departure: " + row["departure_week"])
+                if row.get("bl_number"):
+                    st.caption("B/L: " + row["bl_number"])
+            with arrival:
+                st.text(row["arrival_week"])
+            with right:
+                st.text(status_icon(row["status"]))
+                if can_manage_container(row) and st.button("Edit", key=f"{key}_edit_{row['container_id']}"):
+                    st.session_state[f"{key}_action"] = ("edit", [row])
+                    st.rerun()
+                if not is_handler and can_manage_container(row, delete=True) and st.button("Delete", key=f"{key}_delete_{row['container_id']}"):
+                    st.session_state[f"{key}_action"] = ("delete", [row])
+                    st.rerun()
+            with middle:
+                try:
+                    items = effective_contents(row)
+                except ValueError:
+                    items = []
+                    st.warning("Structured contents need review.")
+                for client in sorted({item["client_number"] for item in items}):
+                    group = [item for item in items if item["client_number"] == client]
+                    st.markdown("**Customer " + escape(client) + "**")
+                    for item in group:
+                        parts = [item["article"]]
+                        if item["size"]:
+                            parts.append(item["size"])
+                        if item.get("pot_size"):
+                            parts.append("Pot " + item["pot_size"])
+                        if item["quantity"] is not None:
+                            parts.append(f"{item['quantity']:,} {item['unit'].lower()}")
+                        if item["cases"] is not None:
+                            parts.append(f"{item['cases']} cases")
+                        if item["plants_per_pot"] is not None:
+                            parts.append(f"{item['plants_per_pot']} plants/pot")
+                        st.markdown(" · ".join(escape(str(part)) for part in parts))
+                    if len(group) > 1:
+                        st.divider()
+                if items:
+                    totals = []
+                    for unit in CONTENT_UNITS:
+                        quantities = [item["quantity"] for item in items if item["unit"] == unit]
+                        if quantities and any(q is not None for q in quantities):
+                            totals.append(f"{sum(q for q in quantities if q is not None):,} {unit.lower()}" + (" (partial)" if None in quantities else ""))
+                    cases = [item["cases"] for item in items]
+                    if any(c is not None for c in cases):
+                        totals.append(f"{sum(c for c in cases if c is not None):,} cases" + (" (known only)" if None in cases else ""))
+                    if totals:
+                        st.caption("Total: " + " / ".join(totals))
+                if row.get("notes"):
+                    if items:
+                        with st.expander("Original notes"):
+                            st.text(row["notes"])
+                    else:
+                        st.caption("Original contents — review needed")
+                        st.text(row["notes"])
+                elif not items:
+                    st.caption("No contents entered.")
+    return filtered
+
+
+def render_dashboard_overview_filtered(filtered, key):
     actions = st.container()
     selected = []
     if filtered.empty:
@@ -1106,42 +1191,6 @@ def render_container_overview(view, key):
     st.session_state[f"{key}_checked_ids"] = tuple(row["container_id"] for row in selected)
     with actions:
         render_container_actions(selected, key)
-    if key in ("containers", "dashboard") and not filtered.empty:
-        st.markdown("#### Full container contents")
-        for row in filtered.to_dict("records"):
-            with st.container(border=True):
-                left, middle, right = st.columns([1.3, 3.5, 1])
-                with left:
-                    st.text(row["invoice_number"] or row["container_number"])
-                    st.caption(row["container_number"])
-                    st.caption("Arrival: " + row["arrival_week"])
-                with right:
-                    st.text(row["status"])
-                with middle:
-                    try:
-                        items = effective_contents(row)
-                    except ValueError:
-                        items = []
-                        st.warning("Structured contents need review.")
-                    for client in sorted({item["client_number"] for item in items}):
-                        st.markdown("**Customer " + escape(client) + "**")
-                        group = [item for item in items if item["client_number"] == client]
-                        for item in group:
-                            st.text(f"{item['article']} | {item['size']} | {item.get('pot_size') or '-'} | {item['quantity'] if item['quantity'] is not None else '?'} {item['unit']} | {item['cases'] if item['cases'] is not None else '?'} cases")
-                        for unit in CONTENT_UNITS:
-                            quantities = [item["quantity"] for item in group if item["unit"] == unit]
-                            if quantities:
-                                st.caption(f"Subtotal: {sum(q for q in quantities if q is not None):,} {unit}" + (" (partial)" if None in quantities else ""))
-                    if items:
-                        for unit in CONTENT_UNITS:
-                            quantities = [item["quantity"] for item in items if item["unit"] == unit]
-                            if quantities:
-                                st.caption(f"Container total: {sum(q for q in quantities if q is not None):,} {unit}" + (" (partial)" if None in quantities else ""))
-                    if row.get("notes"):
-                        st.caption("Original notes / remarks (retained; check any unlisted items)")
-                        st.text(row["notes"])
-                    elif not items:
-                        st.caption("No contents entered.")
     return filtered
 
 
