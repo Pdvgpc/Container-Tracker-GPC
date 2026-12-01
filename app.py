@@ -558,7 +558,7 @@ user_supplier = st.session_state.supplier_name
 try:
     containers = read_csv(CONTAINERS_PATH, CONTAINER_COLUMNS)
     suppliers = read_csv("data/suppliers.csv", SUPPLIER_COLUMNS)
-    article_catalog = read_csv("data/articles.csv", ["article", "size"])
+    article_catalog = read_csv("data/articles.csv", ["article", "size", "pot_size"])
     customer_catalog = read_csv("data/customers.csv", ["client_number", "name"])
     requests = read_csv("data/requests.csv", REQUEST_COLUMNS) if not is_handler else None
 except Exception:
@@ -685,20 +685,23 @@ def render_contents_editor(saved_value, key):
     except ValueError as exc:
         st.error(str(exc))
         return None
-    frame = pd.DataFrame(items, columns=CONTENT_FIELDS)
+    fields = list(dict.fromkeys([*CONTENT_FIELDS, "pot_size"]))
+    frame = pd.DataFrame(items, columns=fields)
     for field in ("quantity", "cases", "plants_per_pot"):
         frame[field] = frame[field].astype("Int64")
-    for field in ("client_number", "article", "size", "unit"):
+    for field in ("client_number", "article", "size", "pot_size", "unit"):
         frame[field] = frame[field].astype("string")
     customer_options = sorted((set(customer_catalog["client_number"]) | set(frame["client_number"].dropna())) - {""})
     article_options = sorted((set(article_catalog["article"]) | set(frame["article"].dropna())) - {""})
     size_options = sorted((set(article_catalog["size"]) | set(frame["size"].dropna())) - {""})
+    pot_options = sorted((set(article_catalog["pot_size"]) | set(frame["pot_size"].dropna())) - {""})
     return st.data_editor(
         frame, key=key, num_rows="dynamic", hide_index=True, width="stretch",
         column_config={
             "client_number": st.column_config.SelectboxColumn("Client No.", options=customer_options, width=110),
             "article": st.column_config.SelectboxColumn("Plant name", options=article_options, width=260),
             "size": st.column_config.SelectboxColumn("Size / height", options=size_options, width=135),
+            "pot_size": st.column_config.SelectboxColumn("Pot size", options=pot_options, width=115),
             "quantity": st.column_config.NumberColumn("Quantity", min_value=1, step=1, format="%d", width=110),
             "unit": st.column_config.SelectboxColumn("Unit", options=list(CONTENT_UNITS), default="Pieces", width=100),
             "cases": st.column_config.NumberColumn("Wooden cases", min_value=1, step=1, format="%d", width=120),
@@ -713,10 +716,13 @@ def contents_from_editor(frame):
     records = frame.astype(object).where(pd.notna(frame), None).to_dict("records")
     items = validate_content_rows(records)
     allowed = set(zip(article_catalog["article"], article_catalog["size"]))
+    allowed_pots = set(zip(article_catalog["article"], article_catalog["size"], article_catalog["pot_size"]))
     known = set(article_catalog["article"])
     for item in items:
         if item["article"] in known and (item["article"], item["size"]) not in allowed and item["size"]:
             raise ValueError("Choose a size listed for " + item["article"] + ".")
+        if item.get("pot_size") and (item["article"], item["size"], item["pot_size"]) not in allowed_pots:
+            raise ValueError("Choose a listed pot size for the article and height.")
     return encode_contents(items)
 
 
@@ -1117,7 +1123,7 @@ def render_container_overview(view, key):
                         st.markdown("**Customer " + escape(client) + "**")
                         group = [item for item in items if item["client_number"] == client]
                         for item in group:
-                            st.text(f"{item['article']} | {item['size']} | {item['quantity'] if item['quantity'] is not None else '?'} {item['unit']} | {item['cases'] if item['cases'] is not None else '?'} cases")
+                            st.text(f"{item['article']} | {item['size']} | {item.get('pot_size') or '-'} | {item['quantity'] if item['quantity'] is not None else '?'} {item['unit']} | {item['cases'] if item['cases'] is not None else '?'} cases")
                         for unit in CONTENT_UNITS:
                             quantities = [item["quantity"] for item in group if item["unit"] == unit]
                             if quantities:
@@ -1496,7 +1502,7 @@ elif st.session_state.page in ("Articles", "Customers") and is_admin:
     st.subheader(st.session_state.page)
     path = "data/articles.csv" if article_page else "data/customers.csv"
     catalog = article_catalog if article_page else customer_catalog
-    fields = ["article", "size"] if article_page else ["client_number", "name"]
+    fields = ["article", "size", "pot_size"] if article_page else ["client_number", "name"]
     st.caption("Manage the selectable values for container contents. Existing containers are not modified.")
     with st.form("master_catalog_form"):
         edited = st.data_editor(catalog[fields], num_rows="dynamic", hide_index=True, width="stretch", key="master_catalog_" + path)
