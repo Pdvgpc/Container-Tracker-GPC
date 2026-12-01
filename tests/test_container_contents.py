@@ -2,7 +2,7 @@ import json
 import unittest
 
 from container_contents import (
-    canonical_port, content_display, decode_contents, encode_contents, validate_content_rows,
+    canonical_port, content_display, decode_contents, encode_contents, validate_content_rows, effective_contents, legacy_content_rows,
 )
 
 
@@ -56,6 +56,21 @@ class ContainerContentsTests(unittest.TestCase):
         row = {"notes": note}
         self.assertEqual(content_display(row), ("0012, 34", ""))
         self.assertEqual(row, {"notes": note})
+
+    def test_legacy_actual_format(self):
+        note = "CLIENT 7073 SANSEVIERIA LAURENTII / 60-70CM / 2600PCS /2 WOODEN CSE\nCLIENT 7047 SANSEVIERIA SUPERBA / 32-42CM / 6000PCS /4 WOODEN CSE"
+        row = {"notes": note}
+        result = effective_contents(row)
+        self.assertEqual([x["client_number"] for x in result], ["7073", "7047"])
+        self.assertEqual([x["quantity"] for x in result], [2600, 6000])
+        self.assertEqual([x["cases"] for x in result], [2, 4])
+        self.assertEqual(row["notes"], note)
+
+    def test_legacy_pots_and_unknown_client(self):
+        note = "Client NO. 7050\nSANSEVIERIA LAURENTII H30-40CM 5pp/ 15200pots/ 8 wooden cases"
+        result = legacy_content_rows(note)[0]
+        self.assertEqual((result["quantity"], result["unit"], result["plants_per_pot"]), (15200, "Pots", 5))
+        self.assertEqual(legacy_content_rows("Zeylanica H40-50cm 5 wooden cases"), [])
 
     def test_existing_port_spellings_have_consistent_labels(self):
         for raw in ("RTM", "Rotterdam port", "ROTTERDAM PORT "):
