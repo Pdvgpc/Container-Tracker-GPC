@@ -671,7 +671,13 @@ def contents_from_editor(frame):
     if frame is None:
         raise ValueError("The saved contents could not be read. No changes were saved.")
     records = frame.astype(object).where(pd.notna(frame), None).to_dict("records")
-    return encode_contents(records)
+    items = validate_content_rows(records)
+    allowed = set(zip(article_catalog["article"], article_catalog["size"]))
+    known = set(article_catalog["article"])
+    for item in items:
+        if item["article"] in known and (item["article"], item["size"]) not in allowed and item["size"]:
+            raise ValueError("Choose a size listed for " + item["article"] + ".")
+    return encode_contents(items)
 
 
 class ContainerChangeError(Exception):
@@ -1050,7 +1056,7 @@ def render_container_overview(view, key):
     st.session_state[f"{key}_checked_ids"] = tuple(row["container_id"] for row in selected)
     with actions:
         render_container_actions(selected, key)
-    if key == "containers" and not filtered.empty:
+    if key in ("containers", "dashboard") and not filtered.empty:
         st.markdown("#### Full container contents")
         for row in filtered.to_dict("records"):
             with st.container(border=True):
@@ -1082,7 +1088,7 @@ def render_container_overview(view, key):
                             if quantities:
                                 st.caption(f"Container total: {sum(q for q in quantities if q is not None):,} {unit}" + (" (partial)" if None in quantities else ""))
                     if row.get("notes"):
-                        st.caption("Original notes / remarks (retained)")
+                        st.caption("Original notes / remarks (retained; check any unlisted items)")
                         st.text(row["notes"])
                     elif not items:
                         st.caption("No contents entered.")
