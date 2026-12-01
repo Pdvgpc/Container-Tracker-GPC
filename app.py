@@ -17,6 +17,10 @@ from io import StringIO, BytesIO
 from datetime import datetime, date
 from github import Github, GithubException, InputGitTreeElement
 from requests.exceptions import ConnectionError, Timeout
+from container_contents import (
+    CONTENT_FIELDS, CONTENT_UNITS, PORT_OPTIONS, canonical_port,
+    validate_content_rows, decode_contents, encode_contents, content_display,
+)
 
 st.set_page_config(page_title="Container Tracker GPC", page_icon="🚢", layout="wide")
 
@@ -37,7 +41,7 @@ CONTAINER_COLUMNS = [
     "eta_date", "status", "shipping_line", "bl_number", "booking_number",
     "notes", "shipping_cost", "tracking_status", "last_event",
     "last_location", "vessel", "voyage", "tracking_eta",
-    "tracking_updated_at", "created_at", "updated_at"
+    "tracking_updated_at", "created_at", "updated_at", "contents_json"
 ]
 
 SUPPLIER_COLUMNS = [
@@ -257,8 +261,10 @@ def dataframe_to_excel(df):
         ws.sheet_view.showGridLines = False
         ws.freeze_panes = "A2"
         ws.auto_filter.ref = ws.dimensions
-        widths = [22, 22, 19, 24, 78]
-        for i, width in enumerate(widths, start=1):
+        widths = {"Departure Week": 22, "Arrival Week": 22, "Status": 24,
+                  "Clients": 22, "Contents": 85, "Notes": 60}
+        for i, name in enumerate(df.columns, start=1):
+            width = widths.get(name, 24)
             ws.column_dimensions[get_column_letter(i)].width = width
         ws.row_dimensions[1].height = 34
         for cell in ws[1]:
@@ -273,9 +279,8 @@ def dataframe_to_excel(df):
                 cell.font = Font(name="Aptos", size=11, color="243247")
                 cell.alignment = Alignment(vertical="center", wrap_text=True, indent=1)
                 cell.border = Border(bottom=Side(style="hair", color="DCE5EF"))
-            notes = row[4].value
-            if notes:
-                ws.row_dimensions[row_num].height = min(90, max(29, 16 * (str(notes).count("\n") + 1)))
+            lines = max((str(cell.value or "").count("\n") + 1 for cell in row), default=1)
+            ws.row_dimensions[row_num].height = min(409, max(29, 16 * lines))
         ws.sheet_properties.pageSetUpPr.fitToPage = True
         ws.page_setup.fitToWidth = 1
         ws.print_options.horizontalCentered = True
@@ -580,27 +585,73 @@ st.markdown(f'<div class="metric-strip">{metric_items}</div>', unsafe_allow_html
 
 BULK_FIELDS = [
     "container_number", "invoice_number", "supplier", "origin_port", "destination_port",
-    "departure_week", "arrival_week", "eta_date", "status", "shipping_line", "bl_number", "notes",
+    "departure_week", "arrival_week", "status", "shipping_line", "bl_number", "notes",
 ]
-EDIT_FIELDS = set(BULK_FIELDS) | {"booking_number", "notes", "shipping_cost"}
+EDIT_FIELDS = set(BULK_FIELDS) | {"booking_number", "notes", "shipping_cost", "contents_json"}
 TABLE_COLUMNS = [
-    "container_number", "invoice_number", "supplier", "status", "eta_date", "arrival_week",
-    "destination_port", "origin_port", "departure_week", "shipping_line", "bl_number", "notes",
+    "container_number", "invoice_number", "supplier", "status", "arrival_week",
+    "destination_port", "origin_port", "departure_week", "shipping_line", "bl_number",
+    "clients", "contents", "notes",
 ]
 TABLE_LABELS = {
     "container_number": "Container No.",
     "invoice_number": "Invoice No.",
     "supplier": "Supplier",
-    "origin_port": "Origin Port",
-    "destination_port": "Destination Port",
+    "origin_port": "Departure Port",
+    "destination_port": "Arrival Port",
     "departure_week": "Departure Week",
     "arrival_week": "Arrival Week",
-    "eta_date": "ETA Date",
     "status": "Status",
     "shipping_line": "Shipping Line",
     "bl_number": "B/L No.",
     "notes": "Notes",
+    "clients": "Clients",
+    "contents": "Contents",
 }
+
+
+def container_display_frame(view):
+    display = view.copy()
+    details = [content_display(row) for row in view.to_dict("records")]
+    display["clients"] = [clients for clients, _ in details]
+    display["contents"] = [contents for _, contents in details]
+    for field in PORT_OPTIONS:
+        display[field] = display[field].map(lambda value: canonical_port(value, field))
+    return display
+
+
+def render_contents_editor(saved_value, key):
+    st.markdown("**Container contents**")
+    st.caption("Add one row for each client and plant. Use the + row to add another item.")
+    try:
+        items = decode_contents(saved_value)
+    except ValueError as exc:
+        st.error(str(exc))
+        return None
+    frame = pd.DataFrame(items, columns=CONTENT_FIELDS)
+    for field in ("quantity", "cases", "plants_per_pot"):
+        frame[field] = frame[field].astype("Int64")
+    for field in ("client_number", "article", "size", "unit"):
+        frame[field] = frame[field].astype("string")
+    return st.data_editor(
+        frame, key=key, num_rows="dynamic", hide_index=True, width="stretch",
+        column_config={
+            "client_number": st.column_config.TextColumn("Client No.", width=110, help="Enter the GPC client number."),
+            "article": st.column_config.TextColumn("Plant name", width=260),
+            "size": st.column_config.TextColumn("Size / height", width=135),
+            "quantity": st.column_config.NumberColumn("Quantity", min_value=1, step=1, format="%d", width=110),
+            "unit": st.column_config.SelectboxColumn("Unit", options=list(CONTENT_UNITS), default="Pieces", width=100),
+            "cases": st.column_config.NumberColumn("Wooden cases", min_value=1, step=1, format="%d", width=120),
+            "plants_per_pot": st.column_config.NumberColumn("Plants / pot", min_value=1, step=1, format="%d", width=110),
+        },
+    )
+
+
+def contents_from_editor(frame):
+    if frame is None:
+        raise ValueError("The saved contents could not be read. No changes were saved.")
+    records = frame.astype(object).where(pd.notna(frame), None).to_dict("records")
+    return encode_contents(records)
 
 
 class ContainerChangeError(Exception):
@@ -647,6 +698,14 @@ def save_container_changes(originals, *, edits=None, delete=False):
             raise ContainerChangeError("The change includes unsupported container fields.")
         if "supplier" in fields and not is_admin:
             raise ContainerChangeError("Only an admin can change the supplier.")
+        for field, options in PORT_OPTIONS.items():
+            if field in fields and fields[field] not in options:
+                raise ContainerChangeError(f"Choose a listed {TABLE_LABELS[field].lower()}.")
+        if "contents_json" in fields:
+            try:
+                decode_contents(fields["contents_json"])
+            except ValueError as exc:
+                raise ContainerChangeError(str(exc)) from exc
         matches = latest["container_id"] == container_id
         for column, value in fields.items():
             latest.loc[matches, column] = value
@@ -697,7 +756,7 @@ def filter_values(series):
 def filter_containers(view, key):
     search_col, c1, c2, c3, c4 = st.columns([2.35, 1.2, 1.05, 1.1, 1])
     search = search_col.text_input(
-        "Search containers", placeholder="Container, invoice, supplier or B/L",
+        "Search containers", placeholder="Container, invoice, client or plant",
         key=f"{key}_search",
     ).strip()
 
@@ -725,7 +784,7 @@ def filter_containers(view, key):
 def apply_container_filters(view, search, supplier, status, arrival, ascending):
     if search:
         matches = pd.Series(False, index=view.index)
-        for field in ("container_number", "invoice_number", "supplier", "bl_number"):
+        for field in ("container_number", "invoice_number", "supplier", "bl_number", "notes", "contents_json"):
             matches |= view[field].str.contains(search, case=False, regex=False, na=False)
         view = view[matches]
     for field, value in (("supplier", supplier), ("status", status), ("arrival_week", arrival)):
@@ -772,7 +831,7 @@ def display_tracking(row):
 def render_container_edit(row, key):
     form_key = f"{key}_edit_{row['container_id']}"
     with st.form(form_key):
-        general, planning = st.tabs(["General", "Notes / Cost"])
+        general, contents, planning = st.tabs(["General", "Contents", "Notes / Cost"])
         values = {}
         with general:
             c1, c2, c3 = st.columns(3)
@@ -785,8 +844,8 @@ def render_container_edit(row, key):
                 c3.text_input("Supplier", row["supplier"], disabled=True)
 
             c4, c5, c6 = st.columns(3)
-            values["origin_port"] = c4.text_input("Origin Port", row["origin_port"])
-            values["destination_port"] = c5.text_input("Destination Port", row["destination_port"])
+            values["origin_port"] = c4.selectbox("Departure Port", PORT_OPTIONS["origin_port"])
+            values["destination_port"] = c5.selectbox("Arrival Port", PORT_OPTIONS["destination_port"])
             values["shipping_line"] = c6.text_input("Shipping Line", row["shipping_line"])
 
             c7, c8, c9 = st.columns(3)
@@ -798,13 +857,12 @@ def render_container_edit(row, key):
                 choices = list(dict.fromkeys([row[field]] + choices))
                 values[field] = column.selectbox(label, choices, format_func=lambda value: value or "—")
 
-            c10, c11, c12 = st.columns(3)
-            parsed_eta = pd.to_datetime(row["eta_date"], errors="coerce")
-            initial_eta = None if pd.isna(parsed_eta) else parsed_eta.date()
-            eta = c10.date_input("ETA Date", value=initial_eta)
-            values["eta_date"] = row["eta_date"] if eta == initial_eta else str(eta or "")
+            c11, c12 = st.columns(2)
             values["booking_number"] = c11.text_input("Booking Number", row["booking_number"])
             values["bl_number"] = c12.text_input("B/L Number", row["bl_number"])
+
+        with contents:
+            content_rows = render_contents_editor(row.get("contents_json", ""), f"{form_key}_contents")
 
         with planning:
             values["notes"] = st.text_area("Notes", value=row["notes"])
@@ -812,6 +870,13 @@ def render_container_edit(row, key):
         submitted = st.form_submit_button("Save Changes", type="primary")
 
     if submitted:
+        try:
+            content_value = contents_from_editor(content_rows)
+        except ValueError as exc:
+            st.error(str(exc))
+            return
+        if decode_contents(content_value) != decode_contents(row.get("contents_json", "")):
+            values["contents_json"] = content_value
         if values["container_number"] != row["container_number"]:
             values["container_number"] = values["container_number"].strip() or "PENDING"
         changes = {field: value for field, value in values.items() if value != row[field]}
@@ -933,7 +998,7 @@ def render_container_overview(view, key):
     if filtered.empty:
         st.info("No containers match your search and filters.")
     else:
-        table = filtered[TABLE_COLUMNS].reset_index(drop=True)
+        table = container_display_frame(filtered)[TABLE_COLUMNS].reset_index(drop=True)
         table["status"] = table["status"].map(status_icon)
         rows = filtered.to_dict("records")
         signature = sha256_hash(json.dumps(rows))
@@ -953,6 +1018,8 @@ def render_container_overview(view, key):
                 "Status", width=172, options=list(STATUS_BY_LABEL), required=True,
             ),
             "notes": st.column_config.TextColumn("Notes", width="large"),
+            "clients": st.column_config.TextColumn("Clients", width=115),
+            "contents": st.column_config.TextColumn("Contents", width="large", help="Select the container and click Edit to change its contents."),
         }
         edited = st.data_editor(
             table, width="stretch", hide_index=True, column_config=column_config, row_height=36,
@@ -974,14 +1041,16 @@ def render_bulk_editor(filtered):
         if editable.empty:
             return
         editor_df = editable[BULK_FIELDS].reset_index(drop=True)
-        editor_df["eta_date"] = pd.to_datetime(editor_df["eta_date"], errors="coerce").dt.date
+        for field in PORT_OPTIONS:
+            editor_df[field] = editor_df[field].map(lambda value: canonical_port(value, field))
         editor_df["status"] = editor_df["status"].map(clean_status)
         weeks = sorted(set(week_options()) | set(editor_df["departure_week"]) | set(editor_df["arrival_week"]))
         config = dict(TABLE_LABELS)
         config.update({
             "departure_week": st.column_config.SelectboxColumn("Departure Week", options=weeks),
             "arrival_week": st.column_config.SelectboxColumn("Arrival Week", options=weeks),
-            "eta_date": st.column_config.DateColumn("ETA Date", format="YYYY-MM-DD"),
+            "origin_port": st.column_config.SelectboxColumn("Departure Port", options=PORT_OPTIONS["origin_port"], required=True),
+            "destination_port": st.column_config.SelectboxColumn("Arrival Port", options=PORT_OPTIONS["destination_port"], required=True),
             "status": st.column_config.SelectboxColumn("Status", options=list(dict.fromkeys(STATUSES + list(editor_df["status"])))),
             "notes": st.column_config.TextColumn("Notes", width="large"),
         })
@@ -1022,7 +1091,7 @@ elif st.session_state.page == "Containers" and not is_handler:
 
     with tab1:
         filtered = render_container_overview(containers_view, "containers")
-        export_df = filtered[["departure_week", "arrival_week", "eta_date", "status", "notes"]].rename(
+        export_df = container_display_frame(filtered)[["departure_week", "arrival_week", "status", "clients", "contents", "notes"]].rename(
             columns=TABLE_LABELS
         )
         st.download_button(
@@ -1035,7 +1104,11 @@ elif st.session_state.page == "Containers" and not is_handler:
         )
 
     with tab2:
-        with st.form("add_container_form"):
+        notice = st.session_state.pop("new_container_notice", None)
+        if notice:
+            st.success(notice)
+        generation = st.session_state.get("new_container_generation", 0)
+        with st.form(f"add_container_form_{generation}"):
             c1, c2, c3 = st.columns(3)
 
             container_number = c1.text_input("Container Number")
@@ -1049,28 +1122,33 @@ elif st.session_state.page == "Containers" and not is_handler:
 
             c4, c5, c6 = st.columns(3)
 
-            origin_port = c4.text_input("Origin Port")
-            destination_port = c5.text_input("Destination Port")
+            origin_port = c4.selectbox("Departure Port", PORT_OPTIONS["origin_port"])
+            destination_port = c5.selectbox("Arrival Port", PORT_OPTIONS["destination_port"])
             shipping_line = c6.text_input("Shipping Line")
 
-            c7, c8, c9 = st.columns(3)
+            c7, c8 = st.columns(2)
 
             weeks = week_options()
             departure_week = c7.selectbox("Departure Week", weeks, index=weeks.index(current_week_code()))
             arrival_week = c8.selectbox("Arrival Week", weeks, index=weeks.index(current_week_code()))
-            eta_date = c9.date_input("ETA Date", value=date.today())
 
             status = st.selectbox("Status", STATUSES)
             b1, b2 = st.columns(2)
             booking_number = b1.text_input("Booking Number")
             bl_number = b2.text_input("B/L Number")
             shipping_cost = st.text_input("Shipping Cost")
-            notes = st.text_area("Notes")
+            content_rows = render_contents_editor("", f"new_container_contents_{generation}")
+            notes = st.text_area("Notes", help="Additional remarks or special instructions.")
 
             add = st.form_submit_button("Add Container")
 
             if add:
                 clean_container_number = container_number.strip() if container_number.strip() else "PENDING"
+                try:
+                    contents_json = contents_from_editor(content_rows)
+                    contents_error = None
+                except ValueError as exc:
+                    contents_error = str(exc)
 
                 if (
                     clean_container_number != "PENDING"
@@ -1079,6 +1157,8 @@ elif st.session_state.page == "Containers" and not is_handler:
                     st.error("Container Number already exists.")
                 elif not supplier:
                     st.error("Supplier is required.")
+                elif contents_error:
+                    st.error(contents_error)
                 else:
                     container_id = str(uuid.uuid4())
 
@@ -1091,19 +1171,20 @@ elif st.session_state.page == "Containers" and not is_handler:
                         "destination_port": destination_port.strip(),
                         "departure_week": departure_week,
                         "arrival_week": arrival_week,
-                        "eta_date": str(eta_date),
+                        "eta_date": "",
                         "status": status,
                         "shipping_line": shipping_line.strip(),
                         "booking_number": booking_number.strip(),
                         "bl_number": bl_number.strip(),
-                                                "tracking_status": "",
+                        "tracking_status": "",
                         "last_event": "",
                         "last_location": "",
                         "vessel": "",
                         "voyage": "",
                         "tracking_eta": "",
                         "tracking_updated_at": "",
-                                                "notes": notes.strip(),
+                        "notes": notes.strip(),
+                        "contents_json": contents_json,
                         "shipping_cost": shipping_cost.strip(),
                         "created_at": now_str(),
                         "updated_at": now_str(),
@@ -1114,7 +1195,8 @@ elif st.session_state.page == "Containers" and not is_handler:
                     write_csv("data/containers.csv", containers, f"Add container {clean_container_number}")
                     add_log(container_id, "Container created", "", clean_container_number)
 
-                    st.success("Container added.")
+                    st.session_state["new_container_generation"] = generation + 1
+                    st.session_state["new_container_notice"] = "Container added."
                     st.rerun()
 
 
