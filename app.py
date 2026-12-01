@@ -19,7 +19,7 @@ from github import Github, GithubException, InputGitTreeElement
 from requests.exceptions import ConnectionError, Timeout
 from container_contents import (
     CONTENT_FIELDS, CONTENT_UNITS, PORT_OPTIONS, canonical_port,
-    validate_content_rows, decode_contents, encode_contents, content_display,
+    validate_content_rows, decode_contents, encode_contents, content_display, effective_contents, contents_summary,
 )
 
 st.set_page_config(page_title="Container Tracker GPC", page_icon="🚢", layout="wide")
@@ -612,9 +612,24 @@ TABLE_LABELS = {
 }
 
 
+def overview_details(row):
+    try:
+        items = effective_contents(row)
+        if items:
+            return ", ".join(sorted({item["client_number"] for item in items})), contents_summary(items)
+    except ValueError:
+        pass
+    return content_display(row)
+
+
+def editable_contents(row):
+    raw = row.get("contents_json", "")
+    return raw if raw else encode_contents(effective_contents(row))
+
+
 def container_display_frame(view):
     display = view.copy()
-    details = [content_display(row) for row in view.to_dict("records")]
+    details = [overview_details(row) for row in view.to_dict("records")]
     display["clients"] = [clients for clients, _ in details]
     display["contents"] = [contents or row.get("notes", "") for (_, contents), row in zip(details, view.to_dict("records"))]
     for field in PORT_OPTIONS:
@@ -635,9 +650,9 @@ def render_contents_editor(saved_value, key):
         frame[field] = frame[field].astype("Int64")
     for field in ("client_number", "article", "size", "unit"):
         frame[field] = frame[field].astype("string")
-    customer_options = sorted(set(customer_catalog["client_number"]) | set(frame["client_number"].dropna()) - {""})
-    article_options = sorted(set(article_catalog["article"]) | set(frame["article"].dropna()) - {""})
-    size_options = sorted(set(article_catalog["size"]) | set(frame["size"].dropna()) - {""})
+    customer_options = sorted((set(customer_catalog["client_number"]) | set(frame["client_number"].dropna())) - {""})
+    article_options = sorted((set(article_catalog["article"]) | set(frame["article"].dropna())) - {""})
+    size_options = sorted((set(article_catalog["size"]) | set(frame["size"].dropna())) - {""})
     return st.data_editor(
         frame, key=key, num_rows="dynamic", hide_index=True, width="stretch",
         column_config={
@@ -867,7 +882,7 @@ def render_container_edit(row, key):
             values["bl_number"] = c12.text_input("B/L Number", row["bl_number"])
 
         with contents:
-            content_rows = render_contents_editor(row.get("contents_json", ""), f"{form_key}_contents")
+            content_rows = render_contents_editor(editable_contents(row), f"{form_key}_contents")
 
         with planning:
             values["notes"] = st.text_area("Notes", value=row["notes"])
@@ -1048,7 +1063,7 @@ def render_container_overview(view, key):
                     st.text(row["status"])
                 with middle:
                     try:
-                        items = decode_contents(row.get("contents_json", ""))
+                        items = effective_contents(row)
                     except ValueError:
                         items = []
                         st.warning("Structured contents need review.")
