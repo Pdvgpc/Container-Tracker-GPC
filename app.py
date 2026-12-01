@@ -580,7 +580,7 @@ st.markdown(f'<div class="metric-strip">{metric_items}</div>', unsafe_allow_html
 
 BULK_FIELDS = [
     "container_number", "invoice_number", "supplier", "origin_port", "destination_port",
-    "departure_week", "arrival_week", "eta_date", "status", "shipping_line", "bl_number",
+    "departure_week", "arrival_week", "eta_date", "status", "shipping_line", "bl_number", "notes",
 ]
 EDIT_FIELDS = set(BULK_FIELDS) | {"booking_number", "notes", "shipping_cost"}
 TABLE_COLUMNS = [
@@ -826,7 +826,7 @@ def render_container_edit(row, key):
 
 def render_container_actions(selected, key):
     action_key = f"{key}_action"
-    error = st.session_state.pop(f"{key}_status_error", None)
+    error = st.session_state.pop(f"{key}_edit_error", None)
     if error:
         st.error(error)
     notice = st.session_state.pop(f"{key}_notice", None)
@@ -876,13 +876,13 @@ def render_container_actions(selected, key):
         elif selected:
             st.caption(f"{len(selected)} containers selected.")
         else:
-            st.caption("Double-click a Status cell to change it. Changes save automatically.")
+            st.caption("Double-click Status or Notes to edit. Changes save automatically.")
 
 
 STATUS_BY_LABEL = {status_icon(status): status for status in STATUSES}
 
 
-def save_overview_statuses(key, editor_key, rows, initial_checked):
+def save_overview_changes(key, editor_key, rows, initial_checked):
     # The widget reports positions from the table that was displayed to the user.
     edited_rows = st.session_state[editor_key]["edited_rows"]
     originals = []
@@ -890,19 +890,33 @@ def save_overview_statuses(key, editor_key, rows, initial_checked):
     for position, fields in edited_rows.items():
         if 0 <= position < len(rows):
             row = rows[position]
+            row_changes = {}
             status = STATUS_BY_LABEL.get(fields.get("status"))
             if status and status != row["status"]:
+                row_changes["status"] = status
+            if "notes" in fields:
+                notes = fields["notes"] or ""
+                if notes != row["notes"]:
+                    row_changes["notes"] = notes
+            if row_changes:
                 originals.append(row)
-                changes[row["container_id"]] = {"status": status}
+                changes[row["container_id"]] = row_changes
 
     if not originals:
         return
 
-    if submit_container_changes(originals, edits=changes, error_key=f"{key}_status_error"):
-        st.session_state[f"{key}_notice"] = (
-            f"Status updated to {changes[originals[0]['container_id']]['status']}."
-            if len(originals) == 1 else f"Status updated for {len(originals)} containers."
-        )
+    if submit_container_changes(originals, edits=changes, error_key=f"{key}_edit_error"):
+        if len(originals) == 1:
+            fields = changes[originals[0]["container_id"]]
+            if set(fields) == {"status"}:
+                message = f"Status updated to {fields['status']}."
+            elif set(fields) == {"notes"}:
+                message = "Notes updated."
+            else:
+                message = "Container updated."
+        else:
+            message = f"Changes saved for {len(originals)} containers."
+        st.session_state[f"{key}_notice"] = message
 
     checked = tuple(
         row["container_id"] for position, row in enumerate(rows)
@@ -938,11 +952,12 @@ def render_container_overview(view, key):
             "status": st.column_config.SelectboxColumn(
                 "Status", width=172, options=list(STATUS_BY_LABEL), required=True,
             ),
+            "notes": st.column_config.TextColumn("Notes", width="large"),
         }
         edited = st.data_editor(
             table, width="stretch", hide_index=True, column_config=column_config, row_height=36,
-            disabled=[col for col in TABLE_COLUMNS if col != "status"], key=editor_key,
-            on_change=save_overview_statuses, args=(key, editor_key, rows, initial_checked),
+            disabled=[col for col in TABLE_COLUMNS if col not in {"status", "notes"}], key=editor_key,
+            on_change=save_overview_changes, args=(key, editor_key, rows, initial_checked),
         )
         selected = [row for row, checked in zip(rows, edited["_checked"]) if checked]
     st.session_state[f"{key}_checked_ids"] = tuple(row["container_id"] for row in selected)
@@ -968,12 +983,13 @@ def render_bulk_editor(filtered):
             "arrival_week": st.column_config.SelectboxColumn("Arrival Week", options=weeks),
             "eta_date": st.column_config.DateColumn("ETA Date", format="YYYY-MM-DD"),
             "status": st.column_config.SelectboxColumn("Status", options=list(dict.fromkeys(STATUSES + list(editor_df["status"])))),
+            "notes": st.column_config.TextColumn("Notes", width="large"),
         })
         # Never apply a positional widget edit to a different row or newer snapshot.
         signature = sha256_hash(json.dumps(editable.to_dict("records")))
         with st.form(f"dashboard_bulk_{signature}"):
             edited = st.data_editor(editor_df, use_container_width=True, hide_index=True,
-                                    disabled=["supplier", "notes"], column_config=config)
+                                    disabled=["supplier"], column_config=config)
             submitted = st.form_submit_button("Save dashboard changes")
 
         if submitted:
