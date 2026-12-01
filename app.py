@@ -679,37 +679,62 @@ def container_display_frame(view):
 
 def render_contents_editor(saved_value, key):
     st.markdown("**Container contents**")
-    st.caption("Add one row for each client and plant. Use the + row to add another item.")
+    st.caption("Select a customer and article for each line. Use Add article to add another customer or plant.")
     try:
         items = decode_contents(saved_value)
     except ValueError as exc:
         st.error(str(exc))
         return None
     fields = list(dict.fromkeys([*CONTENT_FIELDS, "pot_size"]))
-    frame = pd.DataFrame(items, columns=fields)
-    for field in ("quantity", "cases", "plants_per_pot"):
-        frame[field] = frame[field].astype("Int64")
-    for field in ("client_number", "article", "size", "pot_size", "unit"):
-        frame[field] = frame[field].astype("string")
-    customer_options = sorted((set(customer_catalog["client_number"]) | set(frame["client_number"].dropna())) - {""})
-    article_options = sorted((set(article_catalog["article"]) | set(frame["article"].dropna())) - {""})
-    size_options = sorted((set(article_catalog["size"]) | set(frame["size"].dropna())) - {""})
-    default_pot_sizes = ["9,5 cm", "10 cm", "11 cm", "12 cm"]
-    extra_pot_sizes = (set(article_catalog["pot_size"]) | set(frame["pot_size"].dropna())) - {""} - set(default_pot_sizes)
-    pot_options = default_pot_sizes + sorted(extra_pot_sizes)
-    return st.data_editor(
-        frame, key=key, num_rows="dynamic", hide_index=True, width="stretch",
-        column_config={
-            "client_number": st.column_config.SelectboxColumn("Client No.", options=customer_options, width=110),
-            "article": st.column_config.SelectboxColumn("Plant name", options=article_options, width=260),
-            "size": st.column_config.SelectboxColumn("Size / height", options=size_options, width=135),
-            "pot_size": st.column_config.SelectboxColumn("Pot size", options=pot_options, width=115),
-            "quantity": st.column_config.NumberColumn("Quantity", min_value=1, step=1, format="%d", width=110),
-            "unit": st.column_config.SelectboxColumn("Unit", options=list(CONTENT_UNITS), default="Pieces", width=100),
-            "cases": st.column_config.NumberColumn("Wooden cases", min_value=1, step=1, format="%d", width=120),
-            "plants_per_pot": st.column_config.NumberColumn("Plants / pot", min_value=1, step=1, format="%d", width=110),
-        },
-    )
+    ids_key = key + "_ids"
+    if ids_key not in st.session_state:
+        st.session_state[ids_key] = list(range(max(1, len(items))))
+        st.session_state[key + "_next"] = max(1, len(items))
+    def add_line():
+        idx = st.session_state[key + "_next"]
+        st.session_state[ids_key].append(idx)
+        st.session_state[key + "_next"] = idx + 1
+    def remove_line(idx):
+        st.session_state[ids_key] = [i for i in st.session_state[ids_key] if i != idx]
+    names = dict(zip(customer_catalog["client_number"], customer_catalog["name"]))
+    rows = []
+    for pos, idx in enumerate(st.session_state[ids_key]):
+        old = items[idx] if idx < len(items) else {}
+        prefix = f"{key}_{idx}"
+        def choose(col, label, field, choices, initial="", format_func=str):
+            options = list(dict.fromkeys([""] + list(choices) + ([initial] if initial else [])))
+            widget_key = prefix + "_" + field
+            if widget_key in st.session_state and st.session_state[widget_key] not in options:
+                st.session_state[widget_key] = ""
+            return col.selectbox(label, options, index=options.index(initial or ""), key=widget_key,
+                                 format_func=lambda value: format_func(value) if value else "Select...")
+        with st.container(border=True):
+            heading, remove = st.columns([8, 1])
+            heading.markdown(f"**Article {pos + 1}**")
+            remove.button("Remove", key=prefix + "_remove", on_click=remove_line, args=(idx,))
+            c1, c2, c3, c4 = st.columns([1.1, 2, 1, 1])
+            customer = choose(c1, "Customer", "client_number", sorted(names), old.get("client_number", ""),
+                              lambda v: v + (" — " + names[v] if names.get(v) else ""))
+            article = choose(c2, "Article", "article", sorted(set(article_catalog["article"]) - {""}), old.get("article", ""))
+            variants = article_catalog[article_catalog["article"] == article]
+            old_height = old.get("size", "") if article == old.get("article") else ""
+            height = choose(c3, "Height", "size", sorted(set(variants["size"]) - {""}), old_height)
+            pots = set(variants.loc[variants["size"] == height, "pot_size"]) - {""}
+            options = sorted(pots) if pots else ["9,5 cm", "10 cm", "11 cm", "12 cm"]
+            old_pot = old.get("pot_size", "") if article == old.get("article") and height == old_height else ""
+            pot = choose(c4, "Pot size", "pot_size", options, old_pot)
+            q, u, c, p = st.columns(4)
+            qty = q.number_input("Quantity", min_value=1, value=old.get("quantity"), step=1, key=prefix + "_quantity")
+            unit = u.selectbox("Unit", list(CONTENT_UNITS), index=list(CONTENT_UNITS).index(old.get("unit", "Pieces")), key=prefix + "_unit")
+            cases = c.number_input("Wooden cases", min_value=1, value=old.get("cases"), step=1, key=prefix + "_cases")
+            plants = p.number_input("Plants / pot", min_value=1, value=old.get("plants_per_pot"), step=1, key=prefix + "_plants")
+            rows.append(dict(client_number=customer, article=article, size=height, pot_size=pot,
+                             quantity=qty, unit=unit, cases=cases, plants_per_pot=plants))
+    st.button("+ Add article / customer", key=key + "_add", on_click=add_line)
+    known_cases = [r["cases"] for r in rows if r["cases"] is not None]
+    if known_cases:
+        st.caption(f"Total wooden cases: {sum(known_cases):,}")
+    return pd.DataFrame(rows, columns=fields)
 
 
 def contents_from_editor(frame):
@@ -906,23 +931,23 @@ def display_tracking(row):
 
 def render_container_edit(row, key):
     form_key = f"{key}_edit_{row['container_id']}"
-    with st.form(form_key):
+    with st.container():
         general, contents, planning = st.tabs(["General", "Contents", "Notes / Cost"])
         values = {}
         with general:
             c1, c2, c3 = st.columns(3)
-            values["container_number"] = c1.text_input("Container Number", row["container_number"])
-            values["invoice_number"] = c2.text_input("Invoice Number", row["invoice_number"])
+            values["container_number"] = c1.text_input("Container Number", row["container_number"], key=form_key + "_general_1")
+            values["invoice_number"] = c2.text_input("Invoice Number", row["invoice_number"], key=form_key + "_general_2")
             if is_admin:
                 names = sorted(set(supplier_options) | {row["supplier"]}, key=str.casefold)
-                values["supplier"] = c3.selectbox("Supplier", names, index=names.index(row["supplier"]))
+                values["supplier"] = c3.selectbox("Supplier", names, index=names.index(row["supplier"]), key=form_key + "_general_3")
             else:
-                c3.text_input("Supplier", row["supplier"], disabled=True)
+                c3.text_input("Supplier", row["supplier"], disabled=True, key=form_key + "_general_4")
 
             c4, c5, c6 = st.columns(3)
-            values["origin_port"] = c4.selectbox("Departure Port", PORT_OPTIONS["origin_port"])
-            values["destination_port"] = c5.selectbox("Arrival Port", PORT_OPTIONS["destination_port"])
-            values["shipping_line"] = c6.text_input("Shipping Line", row["shipping_line"])
+            values["origin_port"] = c4.selectbox("Departure Port", PORT_OPTIONS["origin_port"], key=form_key + "_general_5")
+            values["destination_port"] = c5.selectbox("Arrival Port", PORT_OPTIONS["destination_port"], key=form_key + "_general_6")
+            values["shipping_line"] = c6.text_input("Shipping Line", row["shipping_line"], key=form_key + "_general_7")
 
             c7, c8, c9 = st.columns(3)
             for column, field, label in [
@@ -931,19 +956,19 @@ def render_container_edit(row, key):
             ]:
                 choices = STATUSES if field == "status" else week_options()
                 choices = list(dict.fromkeys([row[field]] + choices))
-                values[field] = column.selectbox(label, choices, format_func=lambda value: value or "—")
+                values[field] = column.selectbox(label, choices, format_func=lambda value: value or "—", key=form_key + ("_"+field))
 
             c11, c12 = st.columns(2)
-            values["booking_number"] = c11.text_input("Booking Number", row["booking_number"])
-            values["bl_number"] = c12.text_input("B/L Number", row["bl_number"])
+            values["booking_number"] = c11.text_input("Booking Number", row["booking_number"], key=form_key + "_general_9")
+            values["bl_number"] = c12.text_input("B/L Number", row["bl_number"], key=form_key + "_general_10")
 
         with contents:
             content_rows = render_contents_editor(editable_contents(row), f"{form_key}_contents")
 
         with planning:
-            values["notes"] = st.text_area("Notes", value=row["notes"])
-            values["shipping_cost"] = st.text_input("Shipping Cost", row["shipping_cost"])
-        submitted = st.form_submit_button("Save Changes", type="primary")
+            values["notes"] = st.text_area("Additional remarks / original notes", value=row["notes"], key=form_key + "_general_11")
+            values["shipping_cost"] = st.text_input("Shipping Cost", row["shipping_cost"], key=form_key + "_general_12")
+        submitted = st.button("Save Changes", type="primary", key=form_key + "_submit")
 
     if submitted:
         try:
@@ -1069,8 +1094,6 @@ def save_overview_changes(key, editor_key, rows, initial_checked):
 
 def render_container_overview(view, key):
     filtered = filter_containers(view, key)
-    if key == "dashboard":
-        return render_dashboard_overview_filtered(filtered, key)
     action = st.session_state.get(f"{key}_action")
     if action:
         render_container_actions(action[1], key)
@@ -1243,7 +1266,8 @@ if st.session_state.page == "Dashboard":
         st.subheader("Container Overview")
         include_closed = st.checkbox("Include completed and cancelled containers")
     dashboard_view = render_container_overview(containers_view if include_closed else active_view, "dashboard")
-    render_bulk_editor(dashboard_view)
+    if not st.session_state.get("dashboard_action"):
+        render_bulk_editor(dashboard_view)
 
 
 elif st.session_state.page == "Containers" and not is_handler:
@@ -1269,39 +1293,40 @@ elif st.session_state.page == "Containers" and not is_handler:
         if notice:
             st.success(notice)
         generation = st.session_state.get("new_container_generation", 0)
-        with st.form(f"add_container_form_{generation}"):
+        form_key = f"add_container_form_{generation}"
+        with st.container():
             c1, c2, c3 = st.columns(3)
 
-            container_number = c1.text_input("Container Number")
-            invoice_number = c2.text_input("Invoice Number")
+            container_number = c1.text_input("Container Number", key=form_key + "_general_1")
+            invoice_number = c2.text_input("Invoice Number", key=form_key + "_general_2")
 
             if is_admin:
-                supplier = c3.selectbox("Supplier", supplier_options if supplier_options else [""])
+                supplier = c3.selectbox("Supplier", supplier_options if supplier_options else [""], key=form_key + "_general_3")
             else:
                 supplier = user_supplier
-                c3.text_input("Supplier", value=user_supplier, disabled=True)
+                c3.text_input("Supplier", value=user_supplier, disabled=True, key=form_key + "_general_4")
 
             c4, c5, c6 = st.columns(3)
 
-            origin_port = c4.selectbox("Departure Port", PORT_OPTIONS["origin_port"])
-            destination_port = c5.selectbox("Arrival Port", PORT_OPTIONS["destination_port"])
-            shipping_line = c6.text_input("Shipping Line")
+            origin_port = c4.selectbox("Departure Port", PORT_OPTIONS["origin_port"], key=form_key + "_general_5")
+            destination_port = c5.selectbox("Arrival Port", PORT_OPTIONS["destination_port"], key=form_key + "_general_6")
+            shipping_line = c6.text_input("Shipping Line", key=form_key + "_general_7")
 
             c7, c8 = st.columns(2)
 
             weeks = week_options()
-            departure_week = c7.selectbox("Departure Week", weeks, index=weeks.index(current_week_code()))
-            arrival_week = c8.selectbox("Arrival Week", weeks, index=weeks.index(current_week_code()))
+            departure_week = c7.selectbox("Departure Week", weeks, index=weeks.index(current_week_code()), key=form_key + "_general_8")
+            arrival_week = c8.selectbox("Arrival Week", weeks, index=weeks.index(current_week_code()), key=form_key + "_general_9")
 
-            status = st.selectbox("Status", STATUSES)
+            status = st.selectbox("Status", STATUSES, key=form_key + "_general_10")
             b1, b2 = st.columns(2)
             booking_number = b1.text_input("Booking Number")
             bl_number = b2.text_input("B/L Number")
-            shipping_cost = st.text_input("Shipping Cost")
+            shipping_cost = st.text_input("Shipping Cost", key=form_key + "_general_11")
             content_rows = render_contents_editor("", f"new_container_contents_{generation}")
-            notes = st.text_area("Notes", help="Additional remarks or special instructions.")
+            notes = st.text_area("Additional remarks (optional)", help="Only for special instructions; enter plants in Container contents.", key=form_key + "_general_12")
 
-            add = st.form_submit_button("Add Container")
+            add = st.button("Add Container", type="primary", key=form_key + "_submit")
 
             if add:
                 clean_container_number = container_number.strip() if container_number.strip() else "PENDING"
