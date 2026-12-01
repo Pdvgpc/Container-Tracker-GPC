@@ -694,7 +694,9 @@ def render_contents_editor(saved_value, key):
     customer_options = sorted((set(customer_catalog["client_number"]) | set(frame["client_number"].dropna())) - {""})
     article_options = sorted((set(article_catalog["article"]) | set(frame["article"].dropna())) - {""})
     size_options = sorted((set(article_catalog["size"]) | set(frame["size"].dropna())) - {""})
-    pot_options = sorted((set(article_catalog["pot_size"]) | set(frame["pot_size"].dropna())) - {""})
+    default_pot_sizes = ["9,5 cm", "10 cm", "11 cm", "12 cm"]
+    extra_pot_sizes = (set(article_catalog["pot_size"]) | set(frame["pot_size"].dropna())) - {""} - set(default_pot_sizes)
+    pot_options = default_pot_sizes + sorted(extra_pot_sizes)
     return st.data_editor(
         frame, key=key, num_rows="dynamic", hide_index=True, width="stretch",
         column_config={
@@ -721,7 +723,9 @@ def contents_from_editor(frame):
     for item in items:
         if item["article"] in known and (item["article"], item["size"]) not in allowed and item["size"]:
             raise ValueError("Choose a size listed for " + item["article"] + ".")
-        if item.get("pot_size") and (item["article"], item["size"], item["pot_size"]) not in allowed_pots:
+        configured_pots = {pot for article, height, pot in allowed_pots if article == item["article"] and height == item["size"] and pot}
+        allowed_for_item = configured_pots or {"9,5 cm", "10 cm", "11 cm", "12 cm"}
+        if item.get("pot_size") and item["pot_size"] not in allowed_for_item:
             raise ValueError("Choose a listed pot size for the article and height.")
     return encode_contents(items)
 
