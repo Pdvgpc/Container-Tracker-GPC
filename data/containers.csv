@@ -1,20 +1,20 @@
-container_id,container_number,invoice_number,supplier,origin_port,destination_port,departure_week,arrival_week,eta_date,status,shipping_line,bl_number,booking_number,notes,shipping_cost,tracking_status,last_event,last_location,vessel,voyage,tracking_eta,tracking_updated_at,created_at,updated_at
+container_id,container_number,invoice_number,supplier,origin_port,destination_port,departure_week,arrival_week,eta_date,status,shipping_line,bl_number,booking_number,notes,shipping_cost,tracking_status,last_event,last_location,vessel,voyage,tracking_eta,tracking_updated_at,created_at,updated_at,contents_json
 10b67154-1c12-4404-8d3b-43b91c664523,PENDING,YL-261228,Richlink,Xiamen,Rotterdam,2026-W51,2027-W05,2027-02-05,Planned,,,,"Client No.: 7050
-SANSEVIERIA LAURENTII H40-50CM/ 12160POTS/ 8 WOODEN CASE",,,,,,,,,2026-06-02 08:00:25,2026-12-01 13:11:31
+SANSEVIERIA LAURENTII H40-50CM/ 12160POTS/ 8 WOODEN CASE",,,,,,,,,2026-06-02 08:00:25,2026-12-01 13:11:31,
 a4cbf613-c77b-44ca-bfc8-807657a1643a, TTNU8452284,YL-260928,Richlink,Xiamen,Rotterdam,2026-W43,2026-W49,2026-12-01,On water,,,,"Client NO. 7050  
-SANSEVIERIA LAURENTII H30-40CM 5pp/ 15200pots/ 8 wooden cases",,,,,,,,,2026-06-02 08:56:04,2026-11-16 09:00:49
+SANSEVIERIA LAURENTII H30-40CM 5pp/ 15200pots/ 8 wooden cases",,,,,,,,,2026-06-02 08:56:04,2026-11-16 09:00:49,
 da94ecef-e770-42cf-bf73-4528440e3e74,PENDING,YL-261208,Richlink,Xiamen,Rotterdam,2026-W49,2027-W03,2027-01-22,Planned,,,,"Client No.: 7050
-SANSEVIERIA LAURENTII H40-50CM 5pp/ 12160pots/ 8 wooden cases",,,,,,,,,2026-06-02 09:04:53,2026-12-01 13:11:11
+SANSEVIERIA LAURENTII H40-50CM 5pp/ 12160pots/ 8 wooden cases",,,,,,,,,2026-06-02 09:04:53,2026-12-01 13:11:11,
 d93701dd-eb56-4a4e-b82c-2eecf745f221,PENDING,YL-270208,Richlink,Xiamen,Rotterdam,2027-W07,2027-W15,2027-04-12,Planned,,,,"Client NO. 7050  
-SANSEVIERIA LAURENTII H30-40CM 5pp/ 15200pots/ 8 wooden cases",,,,,,,,,2026-06-02 09:06:53,2026-08-24 02:04:31
+SANSEVIERIA LAURENTII H30-40CM 5pp/ 15200pots/ 8 wooden cases",,,,,,,,,2026-06-02 09:06:53,2026-08-24 02:04:31,
 8d9f40a7-4f65-442c-b05d-c94ee7d7810e,PENDING,YL-270428,Richlink,Xiamen,Rotterdam,2027-W18,2027-W26,2027-06-28,Planned,,,,"Client NO. 7050  
-SANSEVIERIA LAURENTII H30-40CM 5pp/ 15200pots/ 8 wooden cases",,,,,,,,,2026-06-02 09:08:24,2026-08-24 02:04:32
+SANSEVIERIA LAURENTII H30-40CM 5pp/ 15200pots/ 8 wooden cases",,,,,,,,,2026-06-02 09:08:24,2026-08-24 02:04:32,
 e914d396-f3ff-4fd7-8857-eb8f10016d31,PENDING,YL-270638,Richlink,Xiamen,Rotterdam,2027-W29,2027-W37,2027-09-13,Planned,,,,"Client NO. 7050  
-SANSEVIERIA LAURENTII H30-40CM 5pp/ 15200pots/ 8 wooden cases",,,,,,,,,2026-06-02 09:09:23,2026-08-24 02:04:32
+SANSEVIERIA LAURENTII H30-40CM 5pp/ 15200pots/ 8 wooden cases",,,,,,,,,2026-06-02 09:09:23,2026-08-24 02:04:32,
 28587981-78e1-4296-87e0-e37d31b45b83,PENDING,YL-270908,Richlink,Xiamen,Rotterdam,2027-W40,2027-W48,2027-11-29,Planned,,,,"Client NO. 7050  
-SANSEVIERIA LAURENTII H30-40CM 5pp/ 15200pots/ 8 wooden cases",,,,,,,,,2026-06-02 09:10:23,2026-08-24 02:04:32
+SANSEVIERIA LAURENTII H30-40CM 5pp/ 15200pots/ 8 wooden cases",,,,,,,,,2026-06-02 09:10:23,2026-08-24 02:04:32,
 44bd1bb6-89cf-407b-8301-af3d51c8370a,PENDING,YL-271118,Richlink,Xiamen,Rotterdam,2027-W45,2027-W51,2027-12-20,Planned,,,,"Client NO. 7050  
-SANSEVIERIA LAURENTII H30-40CM 5pp/ 15200pots/ 8 wooden cases",,,,,,,,,2026-06-02 09:10:58,2026-06-02 09:10:58
+SANSEVIERIA LAURENTII H30-40CM 5pp/ 15200pots/ 8 wooden cases",,,,,,,,,2026-06-02 09:10:58,2026-06-02 09:10:58,
 04fe395d-65ed-4c40-bf58-deb9b6f2d571,SZLU7009379,BS260819,HS Bonsai,xiamen port,ROTTERDAM PORT ,2026-W40,2026-W45,2026-11-10,Completed,CMA CGM TANYA,00318685A,XIA2051449,"NOTE : 
 CLIENT 7050 : Sansevieria Laurentii /70-80cm /3060PCS  /3 wooden case 
 CLIENT 7050 : Sansevieria superba / 32-42cm / 1200PCS  
@@ -23,12 +23,15 @@ CLIENT 7050 : Sansevieria zeylanica 40-45CM /  220PCS
 
 CLIENT 7073: Sansevieria superba / 32-42cm / 3000PCS 
 CLIENT 7061 : Sansevieria superba / 32-42cm / 1500PCS  
-CLIENT 7000 : Ficus microcarpa /40PCS",,,,,,,,,2026-10-27 04:17:12,2026-11-18 08:04:56
+CLIENT 7000 : Ficus microcarpa /40PCS",,,,,,,,,2026-10-27 04:17:12,2026-11-18 08:04:56,
 40ef81db-7bfe-4e15-a67f-3bb7d35f6c51,PENDING,BS261017,HS Bonsai,xiamen port,Rotterdam port,2026-W48,2027-W01,2027-01-05,Planned,,,,"CLIENT 7073   SANSEVIERIA LAURENTII  / 60-70CM / 2600PCS /2 WOODEN CSE  
 CLIENT 7073   SANSEVIERIA SUPERBA / 32-42CM / 3000PCS /2 WOODEN CSE  
-CLIENT 7047   SANSEVIERIA SUPERBA / 32-42CM / 6000PCS /4 WOODEN CSE",,,,,,,,,2026-10-30 08:08:09,2026-12-01 13:11:44
+CLIENT 7047   SANSEVIERIA SUPERBA / 32-42CM / 6000PCS /4 WOODEN CSE",,,,,,,,,2026-10-30 08:08:09,2026-12-01 13:11:44,
 df2ed32b-e9c3-4597-8687-31f632956e80,PENDING,BS261018,HS Bonsai,xiamen port,Rotterdam port,2027-W05,2027-W10,2027-03-08,Planned,,,,"CLIENT 7061    SANSEVIERIA LAURENTII  / 40-50M / 3200PCS /2 WOODEN CASE  
 CLIENT 7061   SANSEVIERIA SUPERBA /50-60CM / 7500PCS /5 WOODEN CASE  
-CLIENT 7061   SANSEVIERIA SUPERBA / 60-70CM / 1300PCS /1 WOODEN CASE",,,,,,,,,2026-10-30 08:14:24,2026-12-01 13:10:04
-f9043c7e-2caf-4cf0-8ca2-49cfd5df3d5f,PENDING,YL-261218,Richlink,Xiamen,RTM,2026-W51,2026-W05,2027-01-31,Planned,,,,"Zeylanica H40-50cm   5 wooden cases
-Zeylanica H50-60cm   3 wooden cases",,,,,,,,,2026-11-16 08:58:39,2026-11-16 08:58:39
+CLIENT 7061   SANSEVIERIA SUPERBA / 60-70CM / 1300PCS /1 WOODEN CASE",,,,,,,,,2026-10-30 08:14:24,2026-12-01 13:10:04,
+f9043c7e-2caf-4cf0-8ca2-49cfd5df3d5f,PENDING,YL-261218,Richlink,Xiamen,Rotterdam,2026-W51,2026-W05,2027-01-31,Planned,,,,"Zeylanica H40-50cm   3 wooden cases
+Zeylanica H50-60cm   3 wooden cases
+Zeylanica H60-70cm   1 wooden case
+Laurentii H60-70cm     1 wooden case
+Client No. 7050",,,,,,,,,2026-11-16 08:58:39,2026-12-02 06:26:02,
